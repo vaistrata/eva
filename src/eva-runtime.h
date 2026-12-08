@@ -329,6 +329,27 @@ public:
     bool supportsCooperativeMatrix() const;
     // Every cooperative-matrix shape reported by the device (all type combos).
     const std::vector<CooperativeMatrixProperties>& cooperativeMatrixProperties() const;
+
+    // ----- VK_NV_cooperative_matrix2 capability (queried once at device creation) -----
+    // Member order mirrors VkCooperativeMatrixFlexibleDimensionsPropertiesNV (minus sType/pNext).
+    struct CooperativeMatrixFlexibleDimensionsProperties {
+        uint32_t       MGranularity, NGranularity, KGranularity;
+        COMPONENT_TYPE aType, bType, cType, resultType;
+        bool           saturatingAccumulation;
+        SCOPE          scope;
+        uint32_t       workgroupInvocations;
+    };
+
+    // True if VK_NV_cooperative_matrix2 was enabled, which takes all seven of its features
+    // and bufferDeviceAddress (a block-load decode function takes a buffer reference).
+    // Inspect cooperativeMatrixFlexibleDimensionsProperties() for a combination the kernel can use.
+    bool supportsCooperativeMatrix2() const;
+    // Every flexible-dimension combination reported by the device (all type combos).
+    const std::vector<CooperativeMatrixFlexibleDimensionsProperties>& cooperativeMatrixFlexibleDimensionsProperties() const;
+    // Max rows or columns of a flexible-dimension matrix
+    // (VkPhysicalDeviceCooperativeMatrix2PropertiesNV.cooperativeMatrixFlexibleDimensionsMaxDimension).
+    uint32_t cooperativeMatrixFlexibleDimensionsMaxDimension() const;
+
     // True if VK_EXT_pipeline_robustness is enabled
     // (ComputePipelineCreateInfo::robustBufferAccess is usable).
     bool supportsPipelineRobustness() const;

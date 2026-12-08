@@ -284,6 +284,7 @@ struct Device::Impl {
         bool shaderBufferFloat32AtomicAdd = false;
 
         bool cooperativeMatrix = false;
+        bool cooperativeMatrix2 = false;
         bool vulkanMemoryModel = false;
         bool vulkanMemoryModelDeviceScope = false;
         bool bufferDeviceAddress = false;
@@ -340,6 +341,14 @@ struct Device::Impl {
     struct {
         std::vector<Device::CooperativeMatrixProperties> shapes;
     } coopMat;
+
+    // Flexible-dimension combinations the device reports (all type combinations),
+    // queried once at device creation. Whether VK_NV_cooperative_matrix2 is usable
+    // at all is tracked separately by features.cooperativeMatrix2.
+    struct {
+        std::vector<Device::CooperativeMatrixFlexibleDimensionsProperties> flexibleDimensions;
+        uint32_t flexibleDimensionsMaxDimension = 0;  // VkPhysicalDeviceCooperativeMatrix2PropertiesNV
+    } coopMat2;
 
     uint32_t subgroupSize = 0;      // VkPhysicalDeviceSubgroupProperties.subgroupSize
     uint32_t minSubgroupSize = 0;   // VkPhysicalDeviceSubgroupSizeControlProperties.minSubgroupSize
@@ -1196,6 +1205,12 @@ Device Runtime::createDevice(const DeviceSettings& settings)
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR,
         });
 
+    // Provided by VK_NV_cooperative_matrix2
+    auto* qCoopMat2 = !supportsExt(VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME)
+        ? nullptr : &queryChain.add(VkPhysicalDeviceCooperativeMatrix2FeaturesNV{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV,
+        });
+
     // Provided by VK_VERSION_1_2 (required by cooperative matrix's GL_KHR_memory_scope_semantics / VulkanMemoryModel capability)
     auto& qMemModel = queryChain.add(VkPhysicalDeviceVulkanMemoryModelFeatures{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES,
@@ -1388,6 +1403,34 @@ Device Runtime::createDevice(const DeviceSettings& settings)
             });
             enabledFeatures.bufferDeviceAddress = true;
         }
+    }
+
+    // Provided by VK_NV_cooperative_matrix2 (requires VK_KHR_cooperative_matrix).
+    // Its seven features are enabled all together or not at all, and only with
+    // bufferDeviceAddress (a block-load decode function takes a buffer
+    // reference), as in ggml-vulkan.
+    if (qCoopMat2 && enabledFeatures.cooperativeMatrix && enabledFeatures.bufferDeviceAddress
+        && qCoopMat2->cooperativeMatrixWorkgroupScope
+        && qCoopMat2->cooperativeMatrixFlexibleDimensions
+        && qCoopMat2->cooperativeMatrixReductions
+        && qCoopMat2->cooperativeMatrixConversions
+        && qCoopMat2->cooperativeMatrixPerElementOperations
+        && qCoopMat2->cooperativeMatrixTensorAddressing
+        && qCoopMat2->cooperativeMatrixBlockLoads)
+    {
+        reqExtentions.push_back(VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME);
+
+        chain.add(VkPhysicalDeviceCooperativeMatrix2FeaturesNV{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV,
+            .cooperativeMatrixWorkgroupScope = VK_TRUE,
+            .cooperativeMatrixFlexibleDimensions = VK_TRUE,
+            .cooperativeMatrixReductions = VK_TRUE,
+            .cooperativeMatrixConversions = VK_TRUE,
+            .cooperativeMatrixPerElementOperations = VK_TRUE,
+            .cooperativeMatrixTensorAddressing = VK_TRUE,
+            .cooperativeMatrixBlockLoads = VK_TRUE,
+        });
+        enabledFeatures.cooperativeMatrix2 = true;
     }
 
     // Provided by VK_VERSION_1_3 (enables SPIR-V LocalSizeId / local_size_*_id)
@@ -1870,6 +1913,53 @@ Device Runtime::createDevice(const DeviceSettings& settings)
         }
     }
 
+    // Cache every flexible-dimension combination the device reports.
+    if (enabledFeatures.cooperativeMatrix2)
+    {
+        VkPhysicalDeviceCooperativeMatrix2PropertiesNV coopMat2Props{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_PROPERTIES_NV,
+        };
+        VkPhysicalDeviceProperties2 deviceProps2{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+            .pNext = &coopMat2Props,
+        };
+
+        vkGetPhysicalDeviceProperties2(pd, &deviceProps2);
+        pImpl->coopMat2.flexibleDimensionsMaxDimension = coopMat2Props.cooperativeMatrixFlexibleDimensionsMaxDimension;
+
+        auto pfnGetFlexDimProps = (PFN_vkGetPhysicalDeviceCooperativeMatrixFlexibleDimensionsPropertiesNV)
+            vkGetInstanceProcAddr(impl().instance, "vkGetPhysicalDeviceCooperativeMatrixFlexibleDimensionsPropertiesNV");
+
+        if (pfnGetFlexDimProps)
+        {
+            uint32_t count = 0;
+            pfnGetFlexDimProps(pd, &count, nullptr);
+
+            std::vector<VkCooperativeMatrixFlexibleDimensionsPropertiesNV> fdProps(count, {
+                .sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_FLEXIBLE_DIMENSIONS_PROPERTIES_NV,
+            });
+            pfnGetFlexDimProps(pd, &count, fdProps.data());
+
+            pImpl->coopMat2.flexibleDimensions.reserve(count);
+            for (const auto& p : fdProps)
+            {
+                Device::CooperativeMatrixFlexibleDimensionsProperties s{
+                    .MGranularity = p.MGranularity,
+                    .NGranularity = p.NGranularity,
+                    .KGranularity = p.KGranularity,
+                    .aType      = static_cast<COMPONENT_TYPE>(p.AType),
+                    .bType      = static_cast<COMPONENT_TYPE>(p.BType),
+                    .cType      = static_cast<COMPONENT_TYPE>(p.CType),
+                    .resultType = static_cast<COMPONENT_TYPE>(p.ResultType),
+                    .saturatingAccumulation = (p.saturatingAccumulation == VK_TRUE),
+                    .scope      = static_cast<SCOPE>(p.scope),
+                    .workgroupInvocations = p.workgroupInvocations,
+                };
+                pImpl->coopMat2.flexibleDimensions.push_back(s);
+            }
+        }
+    }
+
     // VK_KHR_pipeline_executable_properties function pointers
     if (enabledFeatures.pipelineExecutableInfo)
     {
@@ -2078,6 +2168,21 @@ bool Device::supportsPipelineRobustness() const
 const std::vector<Device::CooperativeMatrixProperties>& Device::cooperativeMatrixProperties() const
 {
     return impl().coopMat.shapes;
+}
+
+bool Device::supportsCooperativeMatrix2() const
+{
+    return impl().features.cooperativeMatrix2;
+}
+
+const std::vector<Device::CooperativeMatrixFlexibleDimensionsProperties>& Device::cooperativeMatrixFlexibleDimensionsProperties() const
+{
+    return impl().coopMat2.flexibleDimensions;
+}
+
+uint32_t Device::cooperativeMatrixFlexibleDimensionsMaxDimension() const
+{
+    return impl().coopMat2.flexibleDimensionsMaxDimension;
 }
 
 uint32_t Device::subgroupSize() const
