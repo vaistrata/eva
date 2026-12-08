@@ -286,6 +286,7 @@ struct Device::Impl {
         bool cooperativeMatrix = false;
         bool vulkanMemoryModel = false;
         bool vulkanMemoryModelDeviceScope = false;
+        bool bufferDeviceAddress = false;
         bool maintenance4 = false;
         bool subgroupSizeControl = false;
 
@@ -297,7 +298,6 @@ struct Device::Impl {
         bool performanceCounterQueryPools = false;
 #endif
 #ifdef EVA_ENABLE_RAYTRACING
-        bool bufferDeviceAddress = false;
         bool accelerationStructure = false;
         bool rayTracingPipeline = false;
 #endif
@@ -1201,6 +1201,12 @@ Device Runtime::createDevice(const DeviceSettings& settings)
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES,
     });
 
+    // Provided by VK_VERSION_1_2 (required by GL_EXT_buffer_reference / PhysicalStorageBufferAddresses capability, and by raytracing)
+    auto* qBDA = !supportsExt(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME)
+        ? nullptr : &queryChain.add(VkPhysicalDeviceBufferDeviceAddressFeatures{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES,
+        });
+
     // Provided by VK_VERSION_1_3 (required for SPIR-V LocalSizeId, i.e. a spec-constant local_size_*_id — used by vai-linear-cm)
     auto& qMaint4 = queryChain.add(VkPhysicalDeviceMaintenance4Features{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES,
@@ -1220,16 +1226,10 @@ Device Runtime::createDevice(const DeviceSettings& settings)
 #endif
 
 #ifdef EVA_ENABLE_RAYTRACING
-    VkPhysicalDeviceBufferDeviceAddressFeatures* qBDA = nullptr;
     VkPhysicalDeviceAccelerationStructureFeaturesKHR* qAccelStruct = nullptr;
     VkPhysicalDeviceRayTracingPipelineFeaturesKHR* qRtPipeline = nullptr;
     if (settings.enableRaytracing)
     {
-        // Provided by VK_VERSION_1_2
-        qBDA = !supportsExt(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME)
-            ? nullptr : &queryChain.add(VkPhysicalDeviceBufferDeviceAddressFeatures{
-                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES,
-            });
         // Provided by VK_KHR_acceleration_structure
         qAccelStruct = !supportsExt(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME)
             ? nullptr : &queryChain.add(VkPhysicalDeviceAccelerationStructureFeaturesKHR{
@@ -1375,6 +1375,21 @@ Device Runtime::createDevice(const DeviceSettings& settings)
         enabledFeatures.vulkanMemoryModelDeviceScope = qMemModel.vulkanMemoryModelDeviceScope == VK_TRUE;
     }
 
+    // Provided by VK_VERSION_1_2
+    if (qBDA)
+    {
+        reqExtentions.push_back(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
+
+        if (qBDA->bufferDeviceAddress)
+        {
+            chain.add(VkPhysicalDeviceBufferDeviceAddressFeatures{
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES,
+                .bufferDeviceAddress = VK_TRUE,
+            });
+            enabledFeatures.bufferDeviceAddress = true;
+        }
+    }
+
     // Provided by VK_VERSION_1_3 (enables SPIR-V LocalSizeId / local_size_*_id)
     if (qMaint4.maintenance4)
     {
@@ -1485,21 +1500,6 @@ Device Runtime::createDevice(const DeviceSettings& settings)
 #ifdef EVA_ENABLE_RAYTRACING
     if (settings.enableRaytracing)
     {
-        // Provided by VK_VERSION_1_2
-        if (qBDA)
-        {
-            reqExtentions.push_back(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
-
-            if (qBDA->bufferDeviceAddress)
-            {
-                chain.add(VkPhysicalDeviceBufferDeviceAddressFeatures{
-                    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES,
-                    .bufferDeviceAddress = VK_TRUE,
-                });
-                enabledFeatures.bufferDeviceAddress = true;
-            }
-        }
-
         // Provided by VK_KHR_acceleration_structure
         if (qAccelStruct)
         {
@@ -1881,13 +1881,19 @@ Device Runtime::createDevice(const DeviceSettings& settings)
             vkGetDeviceProcAddr(vkDevice, "vkGetPipelineExecutableInternalRepresentationsKHR");
     }
 
+    // VK_KHR_buffer_device_address function pointer
+    if (enabledFeatures.bufferDeviceAddress)
+    {
+        vkGetBufferDeviceAddressKHR_ = (PFN_vkGetBufferDeviceAddressKHR)
+            vkGetDeviceProcAddr(vkDevice, "vkGetBufferDeviceAddressKHR");
+    }
+
 #ifdef EVA_ENABLE_RAYTRACING
     if (settings.enableRaytracing)
     {
         EVA_ASSERT(pImpl->features.rayTracingPipeline);
         EVA_ASSERT(pImpl->features.accelerationStructure);
 
-        vkGetBufferDeviceAddressKHR_ = (PFN_vkGetBufferDeviceAddressKHR)vkGetDeviceProcAddr(vkDevice, "vkGetBufferDeviceAddressKHR");
         vkCreateAccelerationStructureKHR_ = (PFN_vkCreateAccelerationStructureKHR)vkGetDeviceProcAddr(vkDevice, "vkCreateAccelerationStructureKHR");
         vkDestroyAccelerationStructureKHR_ = (PFN_vkDestroyAccelerationStructureKHR)vkGetDeviceProcAddr(vkDevice, "vkDestroyAccelerationStructureKHR");
         vkGetAccelerationStructureBuildSizesKHR_ = (PFN_vkGetAccelerationStructureBuildSizesKHR)vkGetDeviceProcAddr(vkDevice, "vkGetAccelerationStructureBuildSizesKHR");
