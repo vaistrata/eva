@@ -377,6 +377,9 @@ public:
     // Max total shared memory one workgroup may declare, in bytes
     // (VkPhysicalDeviceLimits.maxComputeSharedMemorySize).
     uint32_t maxComputeSharedMemorySize() const;
+    // Largest range one storage-buffer descriptor may bind, in bytes
+    // (VkPhysicalDeviceLimits.maxStorageBufferRange).
+    uint32_t maxStorageBufferRange() const;
     // Alignment a storage-buffer descriptor's offset must be a multiple of, in
     // bytes (VkPhysicalDeviceLimits.minStorageBufferOffsetAlignment).
     uint32_t minStorageBufferOffsetAlignment() const;

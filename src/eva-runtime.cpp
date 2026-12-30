@@ -358,6 +358,7 @@ struct Device::Impl {
     std::array<uint32_t, 3> maxComputeWorkGroupSize = {};    // VkPhysicalDeviceLimits.maxComputeWorkGroupSize
     uint32_t maxComputeWorkGroupInvocations = 0;             // VkPhysicalDeviceLimits.maxComputeWorkGroupInvocations
     uint32_t maxComputeSharedMemorySize = 0;                 // VkPhysicalDeviceLimits.maxComputeSharedMemorySize
+    uint32_t maxStorageBufferRange = 0;                      // VkPhysicalDeviceLimits.maxStorageBufferRange
     uint32_t minStorageBufferOffsetAlignment = 1;            // VkPhysicalDeviceLimits.minStorageBufferOffsetAlignment
 
     CommandPool defaultCmdPool[queue_max][8] = {};
@@ -1817,6 +1818,7 @@ Device Runtime::createDevice(const DeviceSettings& settings)
         }
         pImpl->maxComputeWorkGroupInvocations = limits.maxComputeWorkGroupInvocations;
         pImpl->maxComputeSharedMemorySize = limits.maxComputeSharedMemorySize;
+        pImpl->maxStorageBufferRange = limits.maxStorageBufferRange;
         pImpl->minStorageBufferOffsetAlignment = uint32_t(limits.minStorageBufferOffsetAlignment);
 
         if (hasSmBuiltins)
@@ -2162,6 +2164,11 @@ uint32_t Device::maxComputeWorkGroupInvocations() const
 uint32_t Device::maxComputeSharedMemorySize() const
 {
     return impl().maxComputeSharedMemorySize;
+}
+
+uint32_t Device::maxStorageBufferRange() const
+{
+    return impl().maxStorageBufferRange;
 }
 
 uint32_t Device::minStorageBufferOffsetAlignment() const
